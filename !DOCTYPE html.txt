@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cardiac Conduction & Valve Study</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #030712;
+            color: #f8fafc;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            margin: 0;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 24px;
+            left: 24px;
+            z-index: 20;
+            pointer-events: none;
+        }
+        .controls-card {
+            position: absolute;
+            bottom: 32px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            padding: 20px 32px;
+            border-radius: 24px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            width: 90%;
+            max-width: 480px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+            z-index: 30;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 18px;
+            width: 18px;
+            border-radius: 50%;
+            background: #facc15;
+            cursor: pointer;
+            box-shadow: 0 0 10px #facc15;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-overlay">
+        <div class="bg-slate-900/80 backdrop-blur-md p-5 rounded-2xl border border-white/10 shadow-xl max-w-xs">
+            <h1 class="text-lg font-bold text-white mb-3 text-center border-b border-white/10 pb-2">Valve Study Guide</h1>
+            <div class="space-y-4">
+                <div>
+                    <p class="text-[10px] uppercase tracking-widest text-blue-400 font-bold mb-1">Right Side (Deoxygenated)</p>
+                    <ul class="text-xs text-slate-300 space-y-1">
+                        <li>• <span class="text-white font-semibold">Tricuspid:</span> RA → RV</li>
+                        <li>• <span class="text-white font-semibold">Pulmonary:</span> RV → Lungs</li>
+                    </ul>
+                </div>
+                <div>
+                    <p class="text-[10px] uppercase tracking-widest text-red-400 font-bold mb-1">Left Side (Oxygenated)</p>
+                    <ul class="text-xs text-slate-300 space-y-1">
+                        <li>• <span class="text-white font-semibold">Mitral:</span> LA → LV</li>
+                        <li>• <span class="text-white font-semibold">Aortic:</span> LV → Body</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="heartCanvas"></canvas>
+
+    <div class="controls-card">
+        <div class="flex justify-between items-center mb-4">
+            <div class="flex flex-col">
+                <span id="cyclePhaseText" class="text-[10px] font-black uppercase tracking-widest text-yellow-500">Ready</span>
+                <span id="bpmVal" class="text-xl font-mono font-bold text-white">72 BPM</span>
+            </div>
+            <div class="text-right">
+                <span id="heartActionText" class="text-xs font-medium text-slate-400 italic">Resting</span>
+            </div>
+        </div>
+        <input type="range" id="bpmSlider" min="40" max="180" value="72" class="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer">
+    </div>
+
+    <script>
+        const canvas = document.getElementById('heartCanvas');
+        const ctx = canvas.getContext('2d');
+        const bpmSlider = document.getElementById('bpmSlider');
+        const bpmVal = document.getElementById('bpmVal');
+        const cyclePhaseText = document.getElementById('cyclePhaseText');
+        const heartActionText = document.getElementById('heartActionText');
+
+        let width, height, centerX, centerY;
+        let heartCycle = 0; 
+        let bpm = 72;
+        let bloodParticles = [];
+
+        const chambers = {
+            RA: { x: -110, y: -70, label: "R. Atrium" },
+            RV: { x: -110, y: 130, label: "R. Ventricle" },
+            PA: { x: -200, y: -190, label: "Pulmonary Artery" },
+            LA: { x: 110, y: -70, label: "L. Atrium" },
+            LV: { x: 110, y: 130, label: "L. Ventricle" },
+            AO: { x: 200, y: -190, label: "Aorta" }
+        };
+
+        const valves = {
+            tricuspid: { x: -110, y: 30, label: "Tricuspid Valve" },
+            mitral: { x: 110, y: 30, label: "Mitral Valve" },
+            pulmonary: { x: -155, y: -30, label: "Pulmonary Valve" },
+            aortic: { x: 155, y: -30, label: "Aortic Valve" }
+        };
+
+        const purkinjeNetwork = [
+            { from: {x: 0, y: -10}, to: {x: 0, y: 60} },
+            { from: {x: 0, y: 60}, to: {x: -50, y: 100} },
+            { from: {x: -50, y: 100}, to: {x: -100, y: 150} },
+            { from: {x: -100, y: 150}, to: {x: -150, y: 160} },
+            { from: {x: 0, y: 60}, to: {x: 50, y: 100} },
+            { from: {x: 50, y: 100}, to: {x: 100, y: 150} },
+            { from: {x: 100, y: 150}, to: {x: 150, y: 160} }
+        ];
+
+        class Particle {
+            constructor(type) {
+                this.type = type;
+                this.reset();
+                this.progress = Math.random(); 
+            }
+
+            reset() {
+                this.progress = 0;
+                this.offset = (Math.random() - 0.5) * 40;
+                this.speedMult = 0.8 + Math.random() * 0.4;
+            }
+
+            update(dt, cycle) {
+                let flowRate = 0.15;
+                if (this.progress < 0.4) {
+                    flowRate = cycle < 0.3 ? 1.4 : 0.05;
+                } else {
+                    flowRate = (cycle > 0.4 && cycle < 0.75) ? 2.0 : 0.02;
+                }
+                this.progress += flowRate * dt * (bpm / 60) * this.speedMult;
+                if (this.progress >= 1) this.reset();
+            }
+
+            draw() {
+                let x, y;
+                const path = this.type === 'blue' 
+                    ? [chambers.RA, chambers.RV, chambers.PA] 
+                    : [chambers.LA, chambers.LV, chambers.AO];
+
+                if (this.progress < 0.4) {
+                    const t = this.progress / 0.4;
+                    x = path[0].x + (path[1].x - path[0].x) * t;
+                    y = path[0].y + (path[1].y - path[0].y) * t;
+                } else {
+                    const t = (this.progress - 0.4) / 0.6;
+                    const cpX = this.type === 'blue' ? -250 : 250;
+                    const cpY = 50;
+                    const invT = 1 - t;
+                    x = invT * invT * path[1].x + 2 * invT * t * cpX + t * t * path[2].x;
+                    y = invT * invT * path[1].y + 2 * invT * t * cpY + t * t * path[2].y;
+                }
+
+                ctx.beginPath();
+                ctx.arc(centerX + x + this.offset, centerY + y, 3, 0, Math.PI * 2);
+                ctx.fillStyle = this.type === 'blue' ? '#3b82f6' : '#ef4444';
+                ctx.fill();
+            }
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            centerX = width / 2;
+            centerY = height / 2;
+        }
+
+        function init() {
+            resize();
+            bloodParticles = [];
+            for (let i = 0; i < 70; i++) bloodParticles.push(new Particle('blue'));
+            for (let i = 0; i < 70; i++) bloodParticles.push(new Particle('red'));
+        }
+
+        function drawValve(valveObj, isOpen, color) {
+            ctx.save();
+            ctx.translate(centerX + valveObj.x, centerY + valveObj.y);
+            
+            // Draw Valve Flaps
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 4;
+            ctx.lineCap = "round";
+            const angle = isOpen ? 0.7 : 0.05;
+            ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(Math.cos(-angle)*35, Math.sin(-angle)*35); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(Math.cos(angle)*35, Math.sin(angle)*35); ctx.stroke();
+
+            // Label
+            ctx.font = isOpen ? "bold 11px Inter" : "9px Inter";
+            ctx.fillStyle = isOpen ? "#ffffff" : "rgba(255,255,255,0.4)";
+            ctx.textAlign = "center";
+            ctx.shadowColor = isOpen ? color : "transparent";
+            ctx.shadowBlur = isOpen ? 10 : 0;
+            ctx.fillText(valveObj.label.toUpperCase(), 0, 50);
+            
+            ctx.restore();
+        }
+
+        function drawConduction(cycle) {
+            const isActive = cycle > 0.3 && cycle < 0.5;
+            const impulseProgress = (cycle - 0.3) / 0.2;
+
+            ctx.lineWidth = 3;
+            purkinjeNetwork.forEach((link, index) => {
+                const linkStart = index / purkinjeNetwork.length;
+                const linkActive = isActive && impulseProgress > linkStart;
+
+                ctx.strokeStyle = linkActive ? "#facc15" : "rgba(255, 255, 0, 0.05)";
+                if (linkActive) {
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = "#facc15";
+                }
+
+                ctx.beginPath();
+                ctx.moveTo(centerX + link.from.x, centerY + link.from.y);
+                ctx.lineTo(centerX + link.to.x, centerY + link.to.y);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            });
+
+            // SA Node
+            if (cycle < 0.15) {
+                const pulse = 1 - (cycle / 0.15);
+                ctx.beginPath();
+                ctx.arc(centerX - 110, centerY - 90, 8 + pulse * 15, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(250, 204, 21, ${pulse * 0.4})`;
+                ctx.fill();
+            }
+        }
+
+        function loop(time) {
+            const dt = (time - lastTime) / 1000 || 0;
+            lastTime = time;
+
+            ctx.fillStyle = "#030712";
+            ctx.fillRect(0, 0, width, height);
+
+            heartCycle = (heartCycle + (bpm / 60) * dt) % 1;
+
+            if (heartCycle < 0.3) {
+                cyclePhaseText.textContent = "Atrial Systole";
+                heartActionText.textContent = "AV Valves Open / Filling Ventricles";
+            } else if (heartCycle < 0.5) {
+                cyclePhaseText.textContent = "Electrical Impulse";
+                heartActionText.textContent = "Purkinje Fiber Activation";
+            } else if (heartCycle < 0.75) {
+                cyclePhaseText.textContent = "Ventricular Systole";
+                heartActionText.textContent = "Semilunar Valves Open / Ejection";
+            } else {
+                cyclePhaseText.textContent = "Diastole";
+                heartActionText.textContent = "Heart Relaxing / Recharging";
+            }
+
+            // Draw Chambers
+            ctx.strokeStyle = "rgba(255,255,255,0.05)";
+            ctx.lineWidth = 1;
+            Object.values(chambers).forEach(c => {
+                ctx.beginPath();
+                ctx.arc(centerX + c.x, centerY + c.y, 50, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.font = "bold 9px Inter";
+                ctx.fillStyle = "rgba(255,255,255,0.3)";
+                ctx.textAlign = "center";
+                ctx.fillText(c.label, centerX + c.x, centerY + c.y + 75);
+            });
+
+            // Draw Conduction
+            drawConduction(heartCycle);
+
+            // Draw Valves with Active Highlighting
+            const avOpen = heartCycle < 0.3;
+            const slOpen = heartCycle > 0.4 && heartCycle < 0.75;
+
+            drawValve(valves.tricuspid, avOpen, "#3b82f6");
+            drawValve(valves.mitral, avOpen, "#ef4444");
+            drawValve(valves.pulmonary, slOpen, "#60a5fa");
+            drawValve(valves.aortic, slOpen, "#f87171");
+
+            // Particles
+            bloodParticles.forEach(p => {
+                p.update(dt, heartCycle);
+                p.draw();
+            });
+
+            requestAnimationFrame(loop);
+        }
+
+        let lastTime = 0;
+        bpmSlider.addEventListener('input', (e) => {
+            bpm = e.target.value;
+            bpmVal.textContent = `${bpm} BPM`;
+        });
+
+        window.addEventListener('resize', resize);
+        init();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
